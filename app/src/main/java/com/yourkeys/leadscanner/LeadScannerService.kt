@@ -120,8 +120,23 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     private fun scanScreen() {
         val nodes = try { readScreen() } catch (e: Exception) { emptyList() }
         if (nodes.isEmpty()) return
-        val comments = CommentParser.parse(nodes)
-        screenLeads = comments.map { it to IntentClassifier.classify(it.text) }
+        val triggers = store.triggerSet()
+        val parsed = CommentParser.parse(nodes, triggers)
+        // Respostas do autor do post (o concorrente) não são leads
+        val authors = parsed.filter { it.isAuthor }.map { Lead.normalizeUser(it.user) }.toSet()
+        val comments = parsed.filter { !it.isAuthor && Lead.normalizeUser(it.user) !in authors }
+
+        // Mesmo comentário curto escrito por 2+ pessoas = palavra-gatilho do post (ex.: "Dubai")
+        val shortKeyUsers = comments
+            .filter { val k = IntentClassifier.normalize(it.text).trim(); k.isNotEmpty() && k.split(" ").size <= 3 }
+            .groupBy { IntentClassifier.normalize(it.text).trim() }
+            .mapValues { e -> e.value.map { it.user }.distinct().size }
+
+        screenLeads = comments.map { c ->
+            val key = IntentClassifier.normalize(c.text).trim()
+            val repeated = (shortKeyUsers[key] ?: 0) >= 2
+            c to IntentClassifier.classify(c.text, triggers, repeated)
+        }
         val hot = screenLeads.count { it.second.level == "QUENTE" }
         val warm = screenLeads.count { it.second.level == "MORNO" }
         bubble.update(hot, warm)
@@ -131,6 +146,7 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
 
     private fun buildDiagnostic(nodes: List<TextNode>): String {
         val sb = StringBuilder()
+        sb.append("Lead Scanner v1.1 | ")
         sb.append("App: ").append(sourceName(currentPkg)).append(" (").append(currentPkg).append(")\n")
         sb.append("--- textos lidos (viewId | texto) ---\n")
         nodes.take(250).forEach { n ->
@@ -180,7 +196,8 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
         val user = nodes
             .filter { it.top < screenH * 0.25 }
             .map { it.text.trim() }
-            .firstOrNull { CommentParser.isUsername(it) }
+            .map { it.split(" ", "•", "·").first().trim() }
+            .firstOrNull { CommentParser.isUsername(it, store.triggerSet()) }
             ?.removePrefix("@")
             ?: "?"
         val count = store.incrementProfilesToday()

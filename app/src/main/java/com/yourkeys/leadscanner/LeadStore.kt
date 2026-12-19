@@ -11,6 +11,7 @@ class LeadStore(ctx: Context) {
 
     companion object {
         private val LOCK = Any()
+        const val DEFAULT_TRIGGERS = "dubai, eu quero, quero, quero saber, info, link, me chama, interesse, vila, villa, meydan"
     }
 
     private val prefs = ctx.applicationContext.getSharedPreferences("lead_scanner", Context.MODE_PRIVATE)
@@ -98,6 +99,16 @@ class LeadStore(ctx: Context) {
     var dailyLimit: Int
         get() = prefs.getInt("daily_limit", 40)
         set(v) { prefs.edit().putInt("daily_limit", v.coerceIn(5, 500)).apply() }
+
+    var triggers: String
+        get() = prefs.getString("triggers", DEFAULT_TRIGGERS) ?: DEFAULT_TRIGGERS
+        set(v) { prefs.edit().putString("triggers", v).apply() }
+
+    fun triggerSet(): Set<String> =
+        triggers.split(',', ';', '\n')
+            .map { IntentClassifier.normalize(it).trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
 
     var lastAiError: String
         get() = prefs.getString("last_ai_error", "") ?: ""

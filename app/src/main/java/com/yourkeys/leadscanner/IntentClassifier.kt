@@ -43,8 +43,18 @@ object IntentClassifier {
 
     fun isKeyword(word: String): Boolean = normalize(word).trim() in allKeywords
 
-    fun classify(text: String): Result {
+    /**
+     * triggers: palavras-gatilho do post (ex.: "comente DUBAI"), já normalizadas.
+     * repeated: o mesmo comentário curto foi escrito por vários usuários na tela.
+     */
+    fun classify(text: String, triggers: Set<String> = emptySet(), repeated: Boolean = false): Result {
         val n = normalize(text)
+        val trimmed = n.trim()
+        val words = if (trimmed.isEmpty()) 0 else trimmed.split(" ").size
+        if (words in 1..4) {
+            if (triggers.any { it.isNotEmpty() && n.contains(" $it ") }) return Result(85, "QUENTE")
+            if (repeated) return Result(75, "QUENTE")
+        }
         var hot = 0
         var warm = 0
         for (w in hotWords) if (n.contains(" $w ")) hot++
