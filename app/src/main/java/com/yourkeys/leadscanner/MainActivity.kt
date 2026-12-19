@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var keyInput: EditText
     private lateinit var limitInput: EditText
     private lateinit var triggerInput: EditText
+    private lateinit var autoSaveButton: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,6 +65,7 @@ class MainActivity : Activity() {
         val header = Ui.vertical(this, 2)
         header.addView(Ui.text(this, "YOUR KEYS OF DUBAI", 12f, Ui.MUTED).apply { letterSpacing = 0.08f })
         header.addView(Ui.text(this, "Lead Scanner", 28f, Ui.TEXT, true))
+        header.addView(Ui.text(this, "Versão ${AppInfo.VERSION}", 12f, Ui.GOLD))
         root.addView(header)
 
         // Permissão de leitura de tela
@@ -132,8 +134,8 @@ class MainActivity : Activity() {
                 "1. Ative a leitura de tela acima.\n" +
                     "2. Abra no Instagram ou TikTok o post de um concorrente ou incorporadora.\n" +
                     "3. Abra os comentários e role devagar. A bolha mostra quantos leads quentes estão na tela.\n" +
-                    "4. Toque na bolha > \"Salvar leads desta tela\".\n" +
-                    "5. Abra o perfil de um lead quente, toque na bolha > \"Capturar contato do perfil\".\n" +
+                    "4. Os leads QUENTES são salvos sozinhos (ou toque na bolha > \"Salvar leads desta tela\").\n" +
+                    "5. Em \"Ver leads salvos\", toque no lead > \"Abrir perfil\": o contato público da bio é salvo sozinho.\n" +
                     "6. Em \"Ver leads salvos\", ligue, chame no WhatsApp ou exporte a planilha.",
                 13f, Ui.MUTED
             ).apply { setLineSpacing(0f, 1.25f) }
@@ -146,7 +148,7 @@ class MainActivity : Activity() {
         ai.addView(
             Ui.text(
                 this,
-                "Opcional: com uma chave da API do Claude, cada lead salvo recebe nota refinada e uma mensagem de abertura personalizada. Sem chave, o app usa a classificação local.",
+                "Opcional: com uma chave da API do Claude, a IA também avalia os comentários que a regra local não entendeu (ex.: frases de interesse diferentes) e escreve uma mensagem de abertura para cada lead. Sem chave, o app usa só a classificação local.",
                 12f, Ui.MUTED
             )
         )
@@ -160,6 +162,11 @@ class MainActivity : Activity() {
         limitInput = input("40", InputType.TYPE_CLASS_NUMBER).apply { gravity = Gravity.CENTER }
         limitRow.addView(limitInput, LinearLayout.LayoutParams(dp(90), LinearLayout.LayoutParams.WRAP_CONTENT))
         ai.addView(limitRow, Ui.matchWidth())
+        autoSaveButton = Ui.button(this, "") {
+            store.autoSave = !store.autoSave
+            refresh()
+        }
+        ai.addView(autoSaveButton, Ui.matchWidth())
         ai.addView(Ui.button(this, "Salvar ajustes") { saveSettings() }, Ui.matchWidth())
         aiStatus = Ui.text(this, "", 12f, Ui.MUTED)
         ai.addView(aiStatus)
@@ -222,6 +229,8 @@ class MainActivity : Activity() {
         if (keyInput.text.isEmpty() && store.apiKey.isNotEmpty()) keyInput.setText(store.apiKey)
         limitInput.setText(limit.toString())
         if (triggerInput.text.isEmpty()) triggerInput.setText(store.triggers)
+
+        autoSaveButton.text = if (store.autoSave) "Salvar leads quentes sozinho: LIGADO" else "Salvar leads quentes sozinho: DESLIGADO"
 
         val err = store.lastAiError
         aiStatus.text = when {

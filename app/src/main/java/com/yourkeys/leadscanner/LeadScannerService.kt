@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 
 /**
@@ -42,6 +43,7 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     private var currentPkg = ""
     private var screenLeads: List<Pair<ParsedComment, IntentClassifier.Result>> = emptyList()
     private val scanRunnable = Runnable { scanScreen() }
+    private val visibilityRunnable = Runnable { updateBubbleVisibility() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -53,18 +55,37 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || !::bubble.isInitialized) return
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) return
 
         if (pkg in TARGETS) {
             currentPkg = pkg
             bubble.show()
             handler.removeCallbacks(scanRunnable)
-            handler.postDelayed(scanRunnable, 700)
-        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            pkg != "com.android.systemui" &&
-            !pkg.contains("inputmethod") &&
-            !pkg.contains("keyboard")
-        ) {
+            handler.postDelayed(scanRunnable, 600)
+        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // Não esconde na hora: confere depois se o Instagram/TikTok ainda está na tela
+            // (teclado, avisos do sistema e tela dividida não devem sumir com a bolha)
+            handler.removeCallbacks(visibilityRunnable)
+            handler.postDelayed(visibilityRunnable, 900)
+        }
+    }
+
+    private fun targetVisible(): Boolean {
+        val active = rootInActiveWindow?.packageName?.toString() ?: ""
+        if (active in TARGETS) return true
+        return try {
+            windows.any { w ->
+                w.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    (w.root?.packageName?.toString() ?: "") in TARGETS
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun updateBubbleVisibility() {
+        if (targetVisible()) {
+            bubble.show()
+        } else {
             handler.removeCallbacks(scanRunnable)
             bubble.hide()
         }
@@ -87,25 +108,66 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
 
     // ---------- Leitura da tela ----------
 
+    private var lastWindows = 0
+    private var lastDescs: MutableList<String> = mutableListOf()
+
+    /** Lê TODAS as janelas do Instagram/TikTok (a aba de comentários pode ser uma janela separada). */
     private fun readScreen(): List<TextNode> {
         val out = mutableListOf<TextNode>()
-        val root = rootInActiveWindow
-        if (root != null && (root.packageName?.toString() ?: "") in TARGETS) {
-            collect(root, out, 0)
-        } else {
+        lastDescs = mutableListOf()
+        var found = 0
+        try {
             for (w in windows) {
                 val r = w.root ?: continue
-                if ((r.packageName?.toString() ?: "") in TARGETS) collect(r, out, 0)
+                if ((r.packageName?.toString() ?: "") in TARGETS) {
+                    collect(r, out, 0)
+                    found++
+                }
+            }
+        } catch (e: Exception) {
+            // segue para a janela ativa
+        }
+        if (found == 0) {
+            val root = rootInActiveWindow
+            if (root != null && (root.packageName?.toString() ?: "") in TARGETS) {
+                collect(root, out, 0)
+                found = 1
             }
         }
-        return out
+        lastWindows = found
+        return sortByPosition(out.distinctBy { "${it.text}|${it.top}|${it.left}" })
+    }
+
+    /**
+     * Ordena os textos como aparecem na tela (de cima para baixo, da esquerda para a direita).
+     * A ordem interna das listas do Instagram nem sempre é a ordem visual.
+     */
+    private fun sortByPosition(nodes: List<TextNode>): List<TextNode> {
+        if (nodes.isEmpty()) return nodes
+        val tolerance = (10 * resources.displayMetrics.density).toInt()
+        val byTop = nodes.sortedBy { it.top }
+        val result = mutableListOf<TextNode>()
+        var row = mutableListOf<TextNode>()
+        var rowTop = byTop.first().top
+        for (n in byTop) {
+            if (n.top - rowTop > tolerance) {
+                result.addAll(row.sortedBy { it.left })
+                row = mutableListOf()
+                rowTop = n.top
+            }
+            row.add(n)
+        }
+        result.addAll(row.sortedBy { it.left })
+        return result
     }
 
     private fun collect(node: AccessibilityNodeInfo?, out: MutableList<TextNode>, depth: Int) {
-        if (node == null || depth > 60 || out.size > 800) return
+        if (node == null || depth > 80 || out.size > 1500) return
         if (node.isVisibleToUser) {
             var txt = node.text?.toString()
-            if (txt.isNullOrBlank() && node.childCount == 0) txt = node.contentDescription?.toString()
+            val desc = node.contentDescription?.toString()
+            if (txt.isNullOrBlank() && node.childCount == 0) txt = desc
+            if (!desc.isNullOrBlank() && node.childCount > 0 && lastDescs.size < 60) lastDescs.add(desc.replace('\n', ' ').take(160))
             if (!txt.isNullOrBlank()) {
                 val r = Rect()
                 node.getBoundsInScreen(r)
@@ -135,40 +197,108 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
         screenLeads = comments.map { c ->
             val key = IntentClassifier.normalize(c.text).trim()
             val repeated = (shortKeyUsers[key] ?: 0) >= 2
-            c to IntentClassifier.classify(c.text, triggers, repeated)
+            val local = IntentClassifier.classify(c.text, triggers, repeated)
+            val ai = aiCache[aiKey(c)]
+            val result = if (ai != null && ai > local.score) IntentClassifier.Result(ai, IntentClassifier.levelFor(ai)) else local
+            c to result
         }
         val hot = screenLeads.count { it.second.level == "QUENTE" }
         val warm = screenLeads.count { it.second.level == "MORNO" }
-        bubble.update(hot, warm)
+        val preview = screenLeads
+            .sortedByDescending { it.second.score }
+            .take(6)
+            .map { (c, r) -> "${r.score}% ${r.level} · @${c.user}: ${c.text.take(38)}" }
+        bubble.update(hot, warm, comments.size, preview)
         store.addCommentsRead(comments.map { (it.user + "|" + it.text).hashCode() })
         store.lastDiagnostic = buildDiagnostic(nodes)
+
+        // Salva sozinho os leads QUENTES (sem precisar tocar na bolha)
+        if (store.autoSave) {
+            // Salva QUENTES e MORNOS (35% ou mais)
+            val newIds = saveLeads(screenLeads.filter { it.second.score >= 35 })
+            if (newIds.isNotEmpty()) {
+                toast("+${newIds.size} lead(s) salvo(s)")
+                AiClassifier.enrichAsync(this, newIds)
+            }
+        }
+
+        askAiForUnclear()
+        autoCaptureProfile(nodes)
     }
 
-    private fun buildDiagnostic(nodes: List<TextNode>): String {
-        val sb = StringBuilder()
-        sb.append("Lead Scanner v1.1 | ")
-        sb.append("App: ").append(sourceName(currentPkg)).append(" (").append(currentPkg).append(")\n")
-        sb.append("--- textos lidos (viewId | texto) ---\n")
-        nodes.take(250).forEach { n ->
-            sb.append(n.viewId.substringAfter(":id/", n.viewId)).append(" | ").append(n.text.take(160)).append("\n")
+    // ---------- IA para os comentários da tela ----------
+
+    private val aiCache = HashMap<String, Int>()
+    private val aiPending = HashSet<String>()
+
+    private fun aiKey(c: ParsedComment): String = (Lead.normalizeUser(c.user) + "|" + c.text.trim().lowercase())
+
+    private fun askAiForUnclear() {
+        if (store.apiKey.isBlank()) return
+        val items = screenLeads
+            .filter { (c, r) -> r.level != "QUENTE" && c.text.length >= 3 }
+            .map { (c, _) -> aiKey(c) to c.text }
+            .filter { (k, _) -> k !in aiCache && k !in aiPending }
+            .distinctBy { it.first }
+            .take(25)
+        if (items.isEmpty()) return
+        items.forEach { aiPending.add(it.first) }
+        AiClassifier.classifyBatchAsync(this, items) { results ->
+            handler.post {
+                items.forEach { aiPending.remove(it.first) }
+                aiCache.putAll(results)
+                if (results.values.any { it >= 35 }) scanScreen()
+            }
         }
-        sb.append("--- comentários classificados ---\n")
-        screenLeads.forEach { (c, r) ->
-            sb.append(r.level).append(" ").append(r.score).append(" @").append(c.user).append(": ").append(c.text.take(160)).append("\n")
-        }
-        return sb.toString()
     }
 
-    // ---------- Ações da bolha ----------
+    // ---------- Captura automática no perfil ----------
 
-    override fun onSaveScreen() {
-        val toSave = screenLeads.filter { it.second.level != "FRIO" }
-        if (toSave.isEmpty()) {
-            toast("Nenhum lead quente ou morno nesta tela")
+    private val capturedToday = HashSet<String>()
+
+    private fun isProfileScreen(nodes: List<TextNode>): Boolean {
+        val all = nodes.joinToString(" ") { IntentClassifier.normalize(it.text) }
+        val hasFollowers = all.contains(" followers ") || all.contains(" seguidores ")
+        val hasFollowing = all.contains(" following ") || all.contains(" seguindo ")
+        return hasFollowers && hasFollowing
+    }
+
+    private fun profileUser(nodes: List<TextNode>): String {
+        val screenH = resources.displayMetrics.heightPixels
+        return nodes
+            .filter { it.top < screenH * 0.25 }
+            .map { it.text.trim().split(" ", "•", "·").first().trim() }
+            .firstOrNull { CommentParser.isUsername(it, store.triggerSet()) }
+            ?.removePrefix("@")
+            ?: "?"
+    }
+
+    /** Ao abrir o perfil de um lead salvo, os contatos públicos da bio são guardados sozinhos. */
+    private fun autoCaptureProfile(nodes: List<TextNode>) {
+        if (!isProfileScreen(nodes)) return
+        val user = profileUser(nodes)
+        val key = Lead.normalizeUser(user)
+        if (key == "?" || key in capturedToday) return
+        val isLead = store.all().any { Lead.normalizeUser(it.user) == key }
+        if (!isLead) return
+        capturedToday.add(key)
+        val count = store.incrementProfilesToday()
+        val limit = store.dailyLimit
+        val c = ContactExtractor.extract(nodes.map { it.text })
+        if (c.isEmpty()) {
+            toast("@$user: sem contato público na bio  ($count/$limit hoje)")
             return
         }
+        store.attachContacts(user, c, sourceName(currentPkg))
+        val parts = listOf(c.phone, c.email, c.link).filter { it.isNotEmpty() }
+        var msg = "Contato salvo · @$user: ${parts.joinToString(" · ")}  ($count/$limit hoje)"
+        if (count >= limit) msg += "\nLimite do dia atingido: faça uma pausa."
+        toast(msg)
+    }
+
+    private fun saveLeads(list: List<Pair<ParsedComment, IntentClassifier.Result>>): List<String> {
         val newIds = mutableListOf<String>()
-        for ((c, r) in toSave) {
+        for ((c, r) in list) {
             val lang = IntentClassifier.detectLang(c.text)
             val lead = Lead(
                 id = Lead.makeId(c.user, c.text),
@@ -182,6 +312,36 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
             )
             if (store.upsert(lead)) newIds.add(lead.id)
         }
+        return newIds
+    }
+
+    private fun buildDiagnostic(nodes: List<TextNode>): String {
+        val sb = StringBuilder()
+        sb.append("Lead Scanner v").append(AppInfo.VERSION).append(" | ")
+        sb.append("App: ").append(sourceName(currentPkg)).append(" (").append(currentPkg).append(")\n")
+        sb.append("Janelas lidas: ").append(lastWindows).append(" | textos: ").append(nodes.size).append("\n")
+        sb.append("--- textos lidos (viewId | texto) ---\n")
+        nodes.take(250).forEach { n ->
+            sb.append(n.viewId.substringAfter(":id/", n.viewId)).append(" | ").append(n.text.take(160)).append("\n")
+        }
+        sb.append("--- descrições de blocos ---\n")
+        lastDescs.forEach { sb.append(it).append("\n") }
+        sb.append("--- comentários classificados ---\n")
+        screenLeads.forEach { (c, r) ->
+            sb.append(r.score).append("% ").append(r.level).append(" @").append(c.user).append(": ").append(c.text.take(160)).append("\n")
+        }
+        return sb.toString()
+    }
+
+    // ---------- Ações da bolha ----------
+
+    override fun onSaveScreen() {
+        val toSave = screenLeads.filter { it.second.level != "FRIO" }
+        if (toSave.isEmpty()) {
+            toast("Nenhum lead quente ou morno nesta tela")
+            return
+        }
+        val newIds = saveLeads(toSave)
         toast("${newIds.size} novo(s) lead(s) salvo(s) · ${toSave.size - newIds.size} já estavam salvos")
         AiClassifier.enrichAsync(this, newIds)
     }
@@ -192,14 +352,8 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
             toast("Não consegui ler a tela. Abra o perfil e tente de novo.")
             return
         }
-        val screenH = resources.displayMetrics.heightPixels
-        val user = nodes
-            .filter { it.top < screenH * 0.25 }
-            .map { it.text.trim() }
-            .map { it.split(" ", "•", "·").first().trim() }
-            .firstOrNull { CommentParser.isUsername(it, store.triggerSet()) }
-            ?.removePrefix("@")
-            ?: "?"
+        val user = profileUser(nodes)
+        capturedToday.add(Lead.normalizeUser(user))
         val count = store.incrementProfilesToday()
         val limit = store.dailyLimit
         val c = ContactExtractor.extract(nodes.map { it.text })

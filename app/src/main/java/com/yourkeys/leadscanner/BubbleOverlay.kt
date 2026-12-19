@@ -26,11 +26,14 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val bubbleSize = Ui.dp(ctx, 60)
-    private val panelWidth = Ui.dp(ctx, 270)
+    private val panelWidth = Ui.dp(ctx, 300)
 
     private var bubble: TextView? = null
     private var panel: LinearLayout? = null
     private var panelTitle: TextView? = null
+    private var panelPreview: TextView? = null
+    private var readCount = 0
+    private var preview: List<String> = emptyList()
     private var hot = 0
     private var warm = 0
 
@@ -83,9 +86,11 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
         bubble = null
     }
 
-    fun update(hotCount: Int, warmCount: Int) {
+    fun update(hotCount: Int, warmCount: Int, read: Int, previewLines: List<String>) {
         hot = hotCount
         warm = warmCount
+        readCount = read
+        preview = previewLines
         paint()
     }
 
@@ -99,7 +104,12 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
             setColor(color)
             setStroke(Ui.dp(ctx, 2), 0x55FFFFFF)
         }
-        panelTitle?.text = "$hot quentes · $warm mornos nesta tela"
+        panelTitle?.text = "$hot quentes · $warm mornos · $readCount comentários lidos"
+        panelPreview?.text = if (preview.isEmpty()) {
+            "Nenhum comentário lido nesta tela ainda. Role um pouco os comentários."
+        } else {
+            preview.joinToString("\n")
+        }
     }
 
     private fun togglePanel() {
@@ -115,8 +125,11 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
         }
         val title = Ui.text(ctx, "", 15f, Ui.TEXT, true)
         panelTitle = title
-        p.addView(Ui.text(ctx, "Lead Scanner · lendo a tela", 12f, Ui.MUTED))
+        p.addView(Ui.text(ctx, "Lead Scanner v${AppInfo.VERSION} · lendo a tela", 12f, Ui.MUTED))
         p.addView(title)
+        val prev = Ui.text(ctx, "", 11f, 0xFFC9CDD4.toInt())
+        panelPreview = prev
+        p.addView(prev)
         p.addView(Ui.button(ctx, "Salvar leads desta tela", primary = true) {
             hidePanel(); listener.onSaveScreen()
         }, Ui.matchWidth())
@@ -136,6 +149,7 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
         } catch (e: Exception) {
             panel = null
             panelTitle = null
+            panelPreview = null
         }
     }
 
@@ -143,12 +157,13 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
         panel?.let { try { wm.removeView(it) } catch (e: Exception) { } }
         panel = null
         panelTitle = null
+        panelPreview = null
     }
 
     private fun positionPanel() {
         val screenH = ctx.resources.displayMetrics.heightPixels
         val screenW = ctx.resources.displayMetrics.widthPixels
-        val estimatedH = Ui.dp(ctx, 330)
+        val estimatedH = Ui.dp(ctx, 440)
         panelParams.x = (bubbleParams.x + bubbleSize - panelWidth)
             .coerceIn(Ui.dp(ctx, 8), (screenW - panelWidth - Ui.dp(ctx, 8)).coerceAtLeast(0))
         panelParams.y = if (bubbleParams.y > screenH / 2) {

@@ -131,7 +131,7 @@ class LeadsActivity : Activity() {
         val top = Ui.horizontal(this, 8)
         top.addView(Ui.text(this, l.displayUser(), 15f, Ui.TEXT, true), Ui.weight())
         val (bg, fg) = Ui.levelColors(l.level)
-        val badgeText = if (l.level == "PERFIL") "PERFIL" else "${l.level} · ${l.score}"
+        val badgeText = if (l.level == "PERFIL") "PERFIL" else "${l.level} · ${l.score}%"
         top.addView(Ui.badge(this, badgeText, bg, fg))
         card.addView(top)
 
@@ -171,7 +171,7 @@ class LeadsActivity : Activity() {
             "Excluir lead"
         )
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("${l.displayUser()} · ${l.level}")
+            .setTitle("${l.displayUser()} · ${l.level} ${l.score}%")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> call(l)

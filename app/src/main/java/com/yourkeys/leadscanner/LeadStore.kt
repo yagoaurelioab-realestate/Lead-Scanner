@@ -110,6 +110,10 @@ class LeadStore(ctx: Context) {
             .filter { it.isNotEmpty() }
             .toSet()
 
+    var autoSave: Boolean
+        get() = prefs.getBoolean("auto_save", true)
+        set(v) { prefs.edit().putBoolean("auto_save", v).apply() }
+
     var lastAiError: String
         get() = prefs.getString("last_ai_error", "") ?: ""
         set(v) { prefs.edit().putString("last_ai_error", v).apply() }
