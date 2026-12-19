@@ -87,6 +87,7 @@ class LeadsActivity : Activity() {
 
         listBox = Ui.vertical(this, 10)
         root.addView(listBox, Ui.matchWidth())
+        root.addView(Ui.button(this, "Limpar todos os leads") { confirmClearAll() }, Ui.matchWidth())
 
         return ScrollView(this).apply {
             setBackgroundColor(Ui.BG)
@@ -227,6 +228,17 @@ class LeadsActivity : Activity() {
             .setTitle("Excluir ${l.displayUser()}?")
             .setPositiveButton("Excluir") { _, _ ->
                 store.delete(l.id)
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun confirmClearAll() {
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Apagar todos os leads salvos?")
+            .setPositiveButton("Apagar tudo") { _, _ ->
+                store.clearAll()
                 render()
             }
             .setNegativeButton("Cancelar", null)

@@ -64,6 +64,16 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
         }
     }
 
+    override fun onCopyDiagnostic() {
+        safe("diagnostico") {
+            scanScreen()
+            val diag = store.lastDiagnostic
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("diagnostico", diag))
+            toast("Diagnóstico desta tela copiado. Cole no chat do Claude.")
+        }
+    }
+
     /** Chamado pelo botão "Testar bolha" da tela inicial. */
     fun testBubble(): String {
         if (!::bubble.isInitialized) return "Serviço ainda não iniciou"
@@ -88,6 +98,13 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
 
         if (pkg in TARGETS) {
             currentPkg = pkg
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+                val src = event.source
+                if (src != null) {
+                    lastScrollSource = src
+                    lastScrollInfo = "${src.className ?: ""} | ${src.viewIdResourceName ?: ""} | filhos=${src.childCount}"
+                }
+            }
             showBubble()
             handler.removeCallbacks(scanRunnable)
             handler.postDelayed(scanRunnable, 600)
@@ -140,32 +157,76 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
 
     private var lastWindows = 0
     private var lastDescs: MutableList<String> = mutableListOf()
+    private var lastWindowInfo: MutableList<String> = mutableListOf()
+
+    // A lista que o usuário está rolando (ex.: a lista de comentários), vinda do próprio evento de rolagem
+    private var lastScrollSource: AccessibilityNodeInfo? = null
+    private var lastScrollInfo = ""
+    private var lastMode = ""
+    private var lastListNodes: List<TextNode> = emptyList()
+
+    private fun allWindows(): List<AccessibilityWindowInfo> {
+        val list = mutableListOf<AccessibilityWindowInfo>()
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val all = windowsOnAllDisplays
+                for (i in 0 until all.size()) list.addAll(all.valueAt(i))
+            }
+        } catch (e: Exception) {
+            // usa a lista simples abaixo
+        }
+        if (list.isEmpty()) {
+            try { list.addAll(windows) } catch (e: Exception) { }
+        }
+        return list
+    }
 
     /** Lê TODAS as janelas do Instagram/TikTok (a aba de comentários pode ser uma janela separada). */
     private fun readScreen(): List<TextNode> {
         val out = mutableListOf<TextNode>()
         lastDescs = mutableListOf()
+        lastWindowInfo = mutableListOf()
         var found = 0
-        try {
-            for (w in windows) {
-                val r = w.root ?: continue
-                if ((r.packageName?.toString() ?: "") in TARGETS) {
-                    collect(r, out, 0)
-                    found++
-                }
+        for (w in allWindows()) {
+            val r = w.root
+            val pkg = r?.packageName?.toString() ?: ""
+            val before = out.size
+            if (r != null && pkg in TARGETS) {
+                collect(r, out, lastDescs, 0)
+                found++
             }
-        } catch (e: Exception) {
-            // segue para a janela ativa
+            if (lastWindowInfo.size < 12) {
+                lastWindowInfo.add("tipo=${w.type} camada=${w.layer} ativa=${w.isActive} app=$pkg título=${w.title ?: ""} textos=${out.size - before}")
+            }
         }
         if (found == 0) {
             val root = rootInActiveWindow
             if (root != null && (root.packageName?.toString() ?: "") in TARGETS) {
-                collect(root, out, 0)
+                collect(root, out, lastDescs, 0)
                 found = 1
             }
         }
         lastWindows = found
         return sortByPosition(out.distinctBy { "${it.text}|${it.top}|${it.left}" })
+    }
+
+    /** Lê só a lista que está sendo rolada (fonte do último evento de rolagem). */
+    private fun readScrollList(descs: MutableList<String>): List<TextNode> {
+        val src = lastScrollSource ?: return emptyList()
+        val alive = try { src.refresh() } catch (e: Exception) { false }
+        if (!alive) {
+            lastScrollSource = null
+            return emptyList()
+        }
+        val out = mutableListOf<TextNode>()
+        collect(src, out, descs, 0)
+        return sortByPosition(out.distinctBy { "${it.text}|${it.top}|${it.left}" })
+    }
+
+    private fun hasCommentMarkers(nodes: List<TextNode>, descs: List<String>): Boolean {
+        val markers = setOf("reply", "responder", "see translation", "ver traducao", "view replies", "ver respostas")
+        if (nodes.any { IntentClassifier.normalize(it.text).trim() in markers }) return true
+        return descs.any { d -> val n = IntentClassifier.normalize(d); n.contains(" reply ") || n.contains(" responder ") }
     }
 
     /**
@@ -191,7 +252,7 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
         return result
     }
 
-    private fun collect(node: AccessibilityNodeInfo?, out: MutableList<TextNode>, depth: Int) {
+    private fun collect(node: AccessibilityNodeInfo?, out: MutableList<TextNode>, descs: MutableList<String>, depth: Int) {
         if (node == null || depth > 80 || out.size > 1500) return
         val r = Rect()
         node.getBoundsInScreen(r)
@@ -203,23 +264,49 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
             val desc = node.contentDescription?.toString()
             if (txt.isNullOrBlank() && node.childCount == 0) txt = desc
             // Descrição de um bloco inteiro (ex.: "jonas.campos88 Dubai 1w Reply")
-            if (!desc.isNullOrBlank() && (node.childCount > 0 || !node.text.isNullOrBlank()) && lastDescs.size < 200) {
-                lastDescs.add(desc.replace('\n', ' ').trim().take(300))
+            if (!desc.isNullOrBlank() && (node.childCount > 0 || !node.text.isNullOrBlank()) && descs.size < 200) {
+                descs.add(desc.replace('\n', ' ').trim().take(300))
             }
             if (!txt.isNullOrBlank()) {
                 out.add(TextNode(txt.replace('\n', ' ').trim(), node.viewIdResourceName ?: "", r.top, r.left))
             }
         }
         for (i in 0 until node.childCount) {
-            collect(node.getChild(i), out, depth + 1)
+            collect(node.getChild(i), out, descs, depth + 1)
         }
     }
 
     private fun scanScreen() {
         val nodes = try { readScreen() } catch (e: Exception) { emptyList() }
-        if (nodes.isEmpty()) return
+        val listDescs = mutableListOf<String>()
+        val listNodes = try { readScrollList(listDescs) } catch (e: Exception) { emptyList() }
+        lastListNodes = listNodes
+        if (nodes.isEmpty() && listNodes.isEmpty()) return
         val triggers = store.triggerSet()
-        val parsed = (CommentParser.parse(nodes, triggers) + CommentParser.parseDescriptions(lastDescs, triggers))
+        if (isProfileScreen(nodes)) {
+            // Tela de perfil: não há comentários; só captura o contato (se for um lead salvo)
+            screenLeads = emptyList()
+            bubble.update(0, 0, 0, listOf("Tela de perfil: contatos da bio são salvos se for um lead."))
+            store.lastDiagnostic = buildDiagnostic(nodes)
+            autoCaptureProfile(nodes)
+            return
+        }
+        // Só analisa comentários de verdade: prioriza a lista rolada; senão, a tela inteira
+        // desde que ela tenha marcas de comentário ("Reply", "Responder"). Feed, notas e legendas ficam de fora.
+        val parseNodes: List<TextNode>
+        val parseDescs: List<String>
+        when {
+            listNodes.isNotEmpty() && hasCommentMarkers(listNodes, listDescs) -> {
+                parseNodes = listNodes; parseDescs = listDescs; lastMode = "lista de comentários"
+            }
+            hasCommentMarkers(nodes, lastDescs) -> {
+                parseNodes = nodes; parseDescs = lastDescs; lastMode = "tela inteira"
+            }
+            else -> {
+                parseNodes = emptyList(); parseDescs = emptyList(); lastMode = "nenhuma lista de comentários na tela"
+            }
+        }
+        val parsed = (CommentParser.parse(parseNodes, triggers) + CommentParser.parseDescriptions(parseDescs, triggers))
             .distinctBy { Lead.normalizeUser(it.user) + "|" + it.text.trim().lowercase() }
         // Respostas do autor do post (o concorrente) não são leads.
         // Textos sem nome de usuário (localização, legenda) também não: não dá para contatar.
@@ -242,7 +329,7 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
         }
         val hot = screenLeads.count { it.second.level == "QUENTE" }
         val warm = screenLeads.count { it.second.level == "MORNO" }
-        val preview = screenLeads
+        val preview = if (screenLeads.isEmpty()) listOf("Nenhum comentário lido ($lastMode). Role a lista de comentários.") else screenLeads
             .sortedByDescending { it.second.score }
             .take(6)
             .map { (c, r) -> "${r.score}% ${r.level} · @${c.user}: ${c.text.take(38)}" }
@@ -295,6 +382,7 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     private val capturedToday = HashSet<String>()
 
     private fun isProfileScreen(nodes: List<TextNode>): Boolean {
+        if (nodes.any { it.viewId.contains("profile_header_") }) return true
         val all = nodes.joinToString(" ") { IntentClassifier.normalize(it.text) }
         val hasFollowers = all.contains(" followers ") || all.contains(" seguidores ")
         val hasFollowing = all.contains(" following ") || all.contains(" seguindo ")
@@ -302,6 +390,10 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     }
 
     private fun profileUser(nodes: List<TextNode>): String {
+        // No Instagram, o @ do perfil fica na barra do topo (action_bar_title)
+        nodes.firstOrNull { it.viewId.endsWith("action_bar_title") }?.text?.trim()?.removePrefix("@")?.let { t ->
+            if (Regex("^[A-Za-z0-9._]{2,30}$").matches(t)) return t
+        }
         val screenH = resources.displayMetrics.heightPixels
         return nodes
             .filter { it.top < screenH * 0.25 }
@@ -358,8 +450,17 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
         sb.append("Lead Scanner v").append(AppInfo.VERSION).append(" | ")
         sb.append("App: ").append(sourceName(currentPkg)).append(" (").append(currentPkg).append(")\n")
         sb.append("Janelas lidas: ").append(lastWindows).append(" | textos: ").append(nodes.size).append("\n")
-        sb.append("--- textos lidos (viewId | texto) ---\n")
-        nodes.take(250).forEach { n ->
+        sb.append("Modo: ").append(lastMode).append("\n")
+        sb.append("Lista rolada: ").append(lastScrollInfo.ifEmpty { "(nenhuma rolagem ainda)" })
+            .append(" | textos=").append(lastListNodes.size).append("\n")
+        sb.append("--- janelas ---\n")
+        lastWindowInfo.forEach { sb.append(it).append("\n") }
+        sb.append("--- textos da lista rolada ---\n")
+        lastListNodes.take(120).forEach { n ->
+            sb.append(n.viewId.substringAfter(":id/", n.viewId)).append(" | ").append(n.text.take(120)).append("\n")
+        }
+        sb.append("--- textos da tela (viewId | texto) ---\n")
+        nodes.take(150).forEach { n ->
             sb.append(n.viewId.substringAfter(":id/", n.viewId)).append(" | ").append(n.text.take(160)).append("\n")
         }
         sb.append("--- descrições de blocos ---\n")

@@ -22,6 +22,7 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
         fun onSaveScreen()
         fun onCaptureProfile()
         fun onOpenApp()
+        fun onCopyDiagnostic()
     }
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -143,6 +144,9 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
         p.addView(Ui.button(ctx, "Abrir Lead Scanner") {
             hidePanel(); listener.onOpenApp()
         }, Ui.matchWidth())
+        p.addView(Ui.button(ctx, "Copiar diagnóstico desta tela") {
+            hidePanel(); listener.onCopyDiagnostic()
+        }, Ui.matchWidth())
         p.addView(Ui.button(ctx, "Fechar") { hidePanel() }, Ui.matchWidth())
 
         positionPanel()
@@ -167,7 +171,7 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
     private fun positionPanel() {
         val screenH = ctx.resources.displayMetrics.heightPixels
         val screenW = ctx.resources.displayMetrics.widthPixels
-        val estimatedH = Ui.dp(ctx, 440)
+        val estimatedH = Ui.dp(ctx, 500)
         panelParams.x = (bubbleParams.x + bubbleSize - panelWidth)
             .coerceIn(Ui.dp(ctx, 8), (screenW - panelWidth - Ui.dp(ctx, 8)).coerceAtLeast(0))
         panelParams.y = if (bubbleParams.y > screenH / 2) {

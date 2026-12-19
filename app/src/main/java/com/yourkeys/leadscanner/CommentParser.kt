@@ -40,7 +40,10 @@ object CommentParser {
         "follow", "seguir", "following", "seguindo", "more", "mais", "ver mais", "see more",
         "author", "autor", "aut", "pinned", "fixado", "liked by creator", "curtido pelo criador",
         "edited", "editado", "translate", "traduzir", "original audio", "audio original",
-        "share", "compartilhar", "save", "salvar", "message", "mensagem", "gif"
+        "share", "compartilhar", "save", "salvar", "message", "mensagem", "gif",
+        "posts", "followers", "following", "seguidores", "publicacoes", "options", "opcoes", "back",
+        "voltar", "similar accounts", "contas semelhantes", "reels", "reposted", "photos of you",
+        "grid view", "highlight", "profile picture", "foto do perfil", "shared a note", "compartilhou uma nota"
     )
 
     private fun clean(t: String): String = IntentClassifier.normalize(t).trim()

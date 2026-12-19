@@ -57,6 +57,10 @@ class LeadStore(ctx: Context) {
         saveAll(list)
     }
 
+    fun clearAll() = synchronized(LOCK) {
+        saveAll(emptyList())
+    }
+
     /** Junta os contatos do perfil ao lead do mesmo usuário (ou cria um novo). */
     fun attachContacts(user: String, c: ContactExtractor.Contacts, source: String): Lead = synchronized(LOCK) {
         val list = all()
