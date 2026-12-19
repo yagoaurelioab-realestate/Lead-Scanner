@@ -11,13 +11,28 @@ android {
         applicationId = "com.yourkeys.leadscanner"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 7
+        versionName = "1.3.3"
+    }
+
+    // Chave fixa: todas as versões saem com a mesma assinatura,
+    // então o APK novo instala por cima do antigo sem desinstalar.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("leadscanner.keystore")
+            storePassword = "leadscanner"
+            keyAlias = "leadscanner"
+            keyPassword = "leadscanner"
+        }
     }
 
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

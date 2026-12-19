@@ -59,6 +59,8 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
         gravity = Gravity.TOP or Gravity.START
     }
 
+    var lastError: String = ""
+
     fun isShowing(): Boolean = bubble != null
 
     fun show() {
@@ -74,9 +76,11 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
         try {
             wm.addView(v, bubbleParams)
             bubble = v
+            lastError = ""
             paint()
         } catch (e: Exception) {
             bubble = null
+            lastError = e.toString()
         }
     }
 

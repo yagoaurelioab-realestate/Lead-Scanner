@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     private lateinit var limitInput: EditText
     private lateinit var triggerInput: EditText
     private lateinit var autoSaveButton: TextView
+    private lateinit var serviceInfo: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,6 +83,9 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         perm.addView(statusButton, Ui.matchWidth())
+        perm.addView(Ui.button(this, "Testar bolha") { testBubble() }, Ui.matchWidth())
+        serviceInfo = Ui.text(this, "", 12f, Ui.HOT)
+        perm.addView(serviceInfo)
         perm.addView(
             Ui.text(
                 this,
@@ -209,11 +213,30 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        val on = isServiceEnabled()
-        statusBadge.text = if (on) "Ativo" else "Inativo"
-        statusBadge.setTextColor(if (on) Ui.DARK else Ui.TEXT)
-        statusBadge.background = Ui.rounded(this, if (on) Ui.GREEN else Ui.GRAY, 999)
-        statusButton.text = if (on) "Abrir ajustes de acessibilidade" else "Ativar leitura de tela"
+        val enabled = isServiceEnabled()
+        val running = LeadScannerService.instance != null
+        when {
+            enabled && running -> {
+                statusBadge.text = "Ativo"
+                statusBadge.setTextColor(Ui.DARK)
+                statusBadge.background = Ui.rounded(this, Ui.GREEN, 999)
+            }
+            enabled -> {
+                statusBadge.text = "Ligado, mas parado"
+                statusBadge.setTextColor(Ui.DARK)
+                statusBadge.background = Ui.rounded(this, Ui.HOT, 999)
+            }
+            else -> {
+                statusBadge.text = "Inativo"
+                statusBadge.setTextColor(Ui.TEXT)
+                statusBadge.background = Ui.rounded(this, Ui.GRAY, 999)
+            }
+        }
+        statusButton.text = if (enabled) "Abrir ajustes de acessibilidade" else "Ativar leitura de tela"
+        val notes = mutableListOf<String>()
+        if (enabled && !running) notes.add("O Android ligou o serviço mas não o iniciou. Desligue e ligue de novo o Lead Scanner em Acessibilidade e confira Autostart e bateria sem restrições.")
+        if (store.lastServiceError.isNotEmpty()) notes.add("Último erro: ${store.lastServiceError}")
+        serviceInfo.text = notes.joinToString("\n\n")
 
         val leads = store.all()
         statRead.text = store.commentsReadToday().toString()
@@ -238,6 +261,23 @@ class MainActivity : Activity() {
             err.isNotEmpty() -> "Último erro da IA: $err"
             else -> "IA ativa (modelo Claude Haiku)."
         }
+    }
+
+    private fun testBubble() {
+        val svc = LeadScannerService.instance
+        if (svc == null) {
+            Toast.makeText(this, "O serviço de leitura não está rodando. Ative em Acessibilidade.", Toast.LENGTH_LONG).show()
+            refresh()
+            return
+        }
+        val err = svc.testBubble()
+        if (err.isEmpty()) {
+            Toast.makeText(this, "A bolha deve aparecer no lado direito da tela.", Toast.LENGTH_LONG).show()
+        } else {
+            store.lastServiceError = "Bolha não abriu: $err"
+            Toast.makeText(this, "A bolha não abriu: $err", Toast.LENGTH_LONG).show()
+        }
+        refresh()
     }
 
     private fun saveSettings() {

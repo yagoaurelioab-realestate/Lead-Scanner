@@ -42,8 +42,34 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private var currentPkg = ""
     private var screenLeads: List<Pair<ParsedComment, IntentClassifier.Result>> = emptyList()
-    private val scanRunnable = Runnable { scanScreen() }
-    private val visibilityRunnable = Runnable { updateBubbleVisibility() }
+    private val scanRunnable = Runnable { safe("leitura") { scanScreen() } }
+    private val visibilityRunnable = Runnable { safe("bolha") { updateBubbleVisibility() } }
+
+    /** Um erro nunca derruba o serviço: fica registrado e aparece na tela inicial do app. */
+    private fun safe(where: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            val frame = e.stackTrace.firstOrNull { it.className.contains("leadscanner") }
+            val at = if (frame != null) " em ${frame.fileName}:${frame.lineNumber}" else ""
+            val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())
+            if (::store.isInitialized) store.lastServiceError = "$time · $where: ${e.javaClass.simpleName} ${e.message ?: ""}$at"
+        }
+    }
+
+    private fun showBubble() {
+        bubble.show()
+        if (!bubble.isShowing() && bubble.lastError.isNotEmpty() && ::store.isInitialized) {
+            store.lastServiceError = "Bolha não abriu: ${bubble.lastError}"
+        }
+    }
+
+    /** Chamado pelo botão "Testar bolha" da tela inicial. */
+    fun testBubble(): String {
+        if (!::bubble.isInitialized) return "Serviço ainda não iniciou"
+        showBubble()
+        return if (bubble.isShowing()) "" else bubble.lastError.ifEmpty { "Não foi possível abrir a bolha" }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -53,12 +79,16 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        safe("evento") { handleEvent(event) }
+    }
+
+    private fun handleEvent(event: AccessibilityEvent?) {
         if (event == null || !::bubble.isInitialized) return
         val pkg = event.packageName?.toString() ?: return
 
         if (pkg in TARGETS) {
             currentPkg = pkg
-            bubble.show()
+            showBubble()
             handler.removeCallbacks(scanRunnable)
             handler.postDelayed(scanRunnable, 600)
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -84,7 +114,7 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
 
     private fun updateBubbleVisibility() {
         if (targetVisible()) {
-            bubble.show()
+            showBubble()
         } else {
             handler.removeCallbacks(scanRunnable)
             bubble.hide()
@@ -163,14 +193,20 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
 
     private fun collect(node: AccessibilityNodeInfo?, out: MutableList<TextNode>, depth: Int) {
         if (node == null || depth > 80 || out.size > 1500) return
-        if (node.isVisibleToUser) {
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        val screenH = resources.displayMetrics.heightPixels
+        // Alguns apps marcam a aba de comentários como "não visível"; aceita também quem tem posição real na tela
+        val onScreen = node.isVisibleToUser || (r.bottom > r.top && r.bottom > 0 && r.top < screenH)
+        if (onScreen) {
             var txt = node.text?.toString()
             val desc = node.contentDescription?.toString()
             if (txt.isNullOrBlank() && node.childCount == 0) txt = desc
-            if (!desc.isNullOrBlank() && node.childCount > 0 && lastDescs.size < 60) lastDescs.add(desc.replace('\n', ' ').take(160))
+            // Descrição de um bloco inteiro (ex.: "jonas.campos88 Dubai 1w Reply")
+            if (!desc.isNullOrBlank() && (node.childCount > 0 || !node.text.isNullOrBlank()) && lastDescs.size < 200) {
+                lastDescs.add(desc.replace('\n', ' ').trim().take(300))
+            }
             if (!txt.isNullOrBlank()) {
-                val r = Rect()
-                node.getBoundsInScreen(r)
                 out.add(TextNode(txt.replace('\n', ' ').trim(), node.viewIdResourceName ?: "", r.top, r.left))
             }
         }
@@ -183,10 +219,12 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
         val nodes = try { readScreen() } catch (e: Exception) { emptyList() }
         if (nodes.isEmpty()) return
         val triggers = store.triggerSet()
-        val parsed = CommentParser.parse(nodes, triggers)
-        // Respostas do autor do post (o concorrente) não são leads
+        val parsed = (CommentParser.parse(nodes, triggers) + CommentParser.parseDescriptions(lastDescs, triggers))
+            .distinctBy { Lead.normalizeUser(it.user) + "|" + it.text.trim().lowercase() }
+        // Respostas do autor do post (o concorrente) não são leads.
+        // Textos sem nome de usuário (localização, legenda) também não: não dá para contatar.
         val authors = parsed.filter { it.isAuthor }.map { Lead.normalizeUser(it.user) }.toSet()
-        val comments = parsed.filter { !it.isAuthor && Lead.normalizeUser(it.user) !in authors }
+        val comments = parsed.filter { !it.isAuthor && it.user != "?" && Lead.normalizeUser(it.user) !in authors }
 
         // Mesmo comentário curto escrito por 2+ pessoas = palavra-gatilho do post (ex.: "Dubai")
         val shortKeyUsers = comments
@@ -325,7 +363,7 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
             sb.append(n.viewId.substringAfter(":id/", n.viewId)).append(" | ").append(n.text.take(160)).append("\n")
         }
         sb.append("--- descrições de blocos ---\n")
-        lastDescs.forEach { sb.append(it).append("\n") }
+        lastDescs.take(80).forEach { sb.append(it.take(160)).append("\n") }
         sb.append("--- comentários classificados ---\n")
         screenLeads.forEach { (c, r) ->
             sb.append(r.score).append("% ").append(r.level).append(" @").append(c.user).append(": ").append(c.text.take(160)).append("\n")
@@ -336,6 +374,10 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     // ---------- Ações da bolha ----------
 
     override fun onSaveScreen() {
+        safe("onSaveScreen") { onSaveScreenImpl() }
+    }
+
+    private fun onSaveScreenImpl() {
         val toSave = screenLeads.filter { it.second.level != "FRIO" }
         if (toSave.isEmpty()) {
             toast("Nenhum lead quente ou morno nesta tela")
@@ -347,6 +389,10 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     }
 
     override fun onCaptureProfile() {
+        safe("onCaptureProfile") { onCaptureProfileImpl() }
+    }
+
+    private fun onCaptureProfileImpl() {
         val nodes = try { readScreen() } catch (e: Exception) { emptyList() }
         if (nodes.isEmpty()) {
             toast("Não consegui ler a tela. Abra o perfil e tente de novo.")
@@ -369,6 +415,10 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     }
 
     override fun onOpenApp() {
+        safe("onOpenApp") { onOpenAppImpl() }
+    }
+
+    private fun onOpenAppImpl() {
         bubble.hide()
         val i = Intent(this, LeadsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(i)

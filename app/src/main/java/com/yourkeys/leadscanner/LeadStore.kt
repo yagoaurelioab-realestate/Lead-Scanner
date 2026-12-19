@@ -114,6 +114,10 @@ class LeadStore(ctx: Context) {
         get() = prefs.getBoolean("auto_save", true)
         set(v) { prefs.edit().putBoolean("auto_save", v).apply() }
 
+    var lastServiceError: String
+        get() = prefs.getString("last_service_error", "") ?: ""
+        set(v) { prefs.edit().putString("last_service_error", v).apply() }
+
     var lastAiError: String
         get() = prefs.getString("last_ai_error", "") ?: ""
         set(v) { prefs.edit().putString("last_ai_error", v).apply() }

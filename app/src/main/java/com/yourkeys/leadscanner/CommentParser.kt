@@ -17,6 +17,11 @@ object CommentParser {
         RegexOption.IGNORE_CASE
     )
     private val countRegex = Regex("^[\\d.,]+\\s?[kKmM]?$")
+    // Localização do post: "Dubai, UAE", "Meydan, Dubai", "Dubai - United Arab Emirates"
+    private val locationRegex = Regex(
+        "^[\\p{L} .'-]{2,40}\\s*[,\\-–]\\s*(uae|u\\.a\\.e\\.?|united arab emirates|emirados arabes unidos|emirados árabes unidos|dubai|abu dhabi)$",
+        RegexOption.IGNORE_CASE
+    )
 
     // "nome 6w", "nome • Author", "nome · 2 sem" -> remove o final
     private val trailingMeta = Regex(
@@ -47,6 +52,7 @@ object CommentParser {
         if (c.isEmpty() || c in noise) return true
         if ((c.startsWith("view ") || c.startsWith("ver ")) && (c.contains("repl") || c.contains("respost"))) return true
         if (c.startsWith("replying to") || c.startsWith("respondendo a")) return true
+        if (locationRegex.matches(t.trim())) return true
         return false
     }
 
@@ -82,6 +88,43 @@ object CommentParser {
         return Regex("@?[A-Za-z0-9._]{3,30}").findAll(t)
             .map { it.value.removeSuffix("'s").removePrefix("@") }
             .firstOrNull { it.lowercase() !in profileWords && isUsername(it, triggers) }
+    }
+
+    private val descPrefix = Regex(
+        "^(?:comment by |comentario de |comentário de |reply by |resposta de )?@?([A-Za-z0-9._]{3,30})(?: commented| comentou| replied| respondeu)?[:,]?\\s+(.+)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val descLeadingMeta = Regex(
+        "^((\\d+\\s?(s|m|h|d|w|y|sem|min|seg)\\.?|author|autor|verified|verificado)\\b\\s*[•·,]?\\s*)+",
+        RegexOption.IGNORE_CASE
+    )
+    private val descTrailingMeta = Regex(
+        "([\\s,•·]+(\\d+\\s?(s|m|h|d|w|y|sem|min|seg)\\.?|reply|responder|like|curtir|see translation|ver traducao|ver tradução|\\d+\\s?likes?|\\d+\\s?curtidas?|view replies|ver respostas))+[\\s.]*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Quando o app entrega o comentário inteiro como descrição de um bloco
+     * (ex.: "jonas.campos88 Dubai 1w Reply"), separa usuário e texto.
+     */
+    fun parseDescriptions(descs: List<String>, triggers: Set<String> = emptySet()): List<ParsedComment> {
+        val out = mutableListOf<ParsedComment>()
+        for (raw in descs) {
+            val d = raw.trim()
+            val m = descPrefix.find(d) ?: continue
+            val user = m.groupValues[1]
+            if (!isUsername(user, triggers)) continue
+            var body = m.groupValues[2].trim()
+            val metaHead = descLeadingMeta.find(body)?.value ?: ""
+            val isAuthor = authorInside.containsMatchIn(metaHead)
+            body = body.removePrefix(metaHead).trim()
+            body = descTrailingMeta.replace(body, "").trim()
+            body = body.replace(leadingMentions, "").trim()
+            if (body.length < 2 || isNoise(body)) continue
+            if (clean(body).contains("profile picture") || clean(body).contains("foto do perfil")) continue
+            out.add(ParsedComment(user, body, isAuthor))
+        }
+        return out
     }
 
     fun parse(nodes: List<TextNode>, triggers: Set<String> = emptySet()): List<ParsedComment> {
