@@ -125,9 +125,11 @@ object IntentClassifier {
 
         // Palavra-chave pedida no post ("comente DUBAI") ou repetida por várias pessoas
         val words = trimmed.split(" ").size
-        if (words <= 5) {
-            if (triggers.any { it.isNotEmpty() && n.contains(" $it ") }) base = maxOf(base, 80)
-            else if (repeated) base = maxOf(base, 75)
+        if (triggers.any { it.isNotEmpty() && n.contains(" $it ") }) {
+            // Palavra-chave sua: vale mesmo que só uma pessoa escreva, em qualquer parte do comentário
+            base = maxOf(base, if (words <= 5) 85 else 70)
+        } else if (repeated && words <= 5) {
+            base = maxOf(base, 75)
         }
 
         if (wish > 0 && strong == 0) base = minOf(base, 40)

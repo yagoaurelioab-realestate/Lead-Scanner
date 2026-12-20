@@ -38,7 +38,7 @@ class MainActivity : Activity() {
     private lateinit var aiStatus: TextView
     private lateinit var keyInput: EditText
     private lateinit var limitInput: EditText
-    private lateinit var triggerInput: EditText
+    private lateinit var keywordsButton: TextView
     private lateinit var autoSaveButton: TextView
     private lateinit var serviceInfo: TextView
 
@@ -126,6 +126,10 @@ class MainActivity : Activity() {
         root.addView(Ui.button(this, "Ver leads salvos", primary = true) {
             startActivity(Intent(this, LeadsActivity::class.java))
         }, Ui.matchWidth())
+        keywordsButton = Ui.button(this, "Palavras-chave") {
+            startActivity(Intent(this, KeywordsActivity::class.java))
+        }
+        root.addView(keywordsButton, Ui.matchWidth())
         root.addView(Ui.button(this, "Exportar planilha (CSV)") { exportCsv() }, Ui.matchWidth())
         root.addView(Ui.button(this, "Enviar diagnóstico da última tela") { shareDiagnostic() }, Ui.matchWidth())
 
@@ -158,9 +162,6 @@ class MainActivity : Activity() {
         )
         keyInput = input("Chave da API (sk-ant-...)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         ai.addView(keyInput, Ui.matchWidth())
-        ai.addView(Ui.text(this, "Palavras-gatilho dos posts (separadas por vírgula). Comentários curtos com elas viram leads QUENTES.", 12f, Ui.MUTED))
-        triggerInput = input(LeadStore.DEFAULT_TRIGGERS, InputType.TYPE_CLASS_TEXT)
-        ai.addView(triggerInput, Ui.matchWidth())
         val limitRow = Ui.horizontal(this, 10)
         limitRow.addView(Ui.text(this, "Limite de perfis por dia", 13f, Ui.MUTED), Ui.weight())
         limitInput = input("40", InputType.TYPE_CLASS_NUMBER).apply { gravity = Gravity.CENTER }
@@ -251,7 +252,7 @@ class MainActivity : Activity() {
 
         if (keyInput.text.isEmpty() && store.apiKey.isNotEmpty()) keyInput.setText(store.apiKey)
         limitInput.setText(limit.toString())
-        if (triggerInput.text.isEmpty()) triggerInput.setText(store.triggers)
+        keywordsButton.text = "Palavras-chave (${store.triggerSet().size})"
 
         autoSaveButton.text = if (store.autoSave) "Salvar leads quentes sozinho: LIGADO" else "Salvar leads quentes sozinho: DESLIGADO"
 
@@ -283,7 +284,6 @@ class MainActivity : Activity() {
     private fun saveSettings() {
         store.apiKey = keyInput.text.toString()
         store.dailyLimit = limitInput.text.toString().toIntOrNull() ?: 40
-        store.triggers = triggerInput.text.toString().ifBlank { LeadStore.DEFAULT_TRIGGERS }
         store.lastAiError = ""
         Toast.makeText(this, "Ajustes salvos", Toast.LENGTH_SHORT).show()
         refresh()

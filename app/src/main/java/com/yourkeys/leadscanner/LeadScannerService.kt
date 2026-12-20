@@ -92,6 +92,13 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
         }
     }
 
+    override fun onOpenKeywords() {
+        safe("palavras") {
+            bubble.hide()
+            startActivity(Intent(this, KeywordsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
     /** Chamado pelo botão "Testar bolha" da tela inicial. */
     fun testBubble(): String {
         if (!::bubble.isInitialized) return "Serviço ainda não iniciou"

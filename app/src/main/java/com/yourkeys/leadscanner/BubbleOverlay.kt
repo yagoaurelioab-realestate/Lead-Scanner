@@ -23,6 +23,7 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
         fun onCaptureProfile()
         fun onOpenApp()
         fun onCopyDiagnostic()
+        fun onOpenKeywords()
     }
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -141,6 +142,9 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
         p.addView(Ui.button(ctx, "Capturar contato do perfil") {
             hidePanel(); listener.onCaptureProfile()
         }, Ui.matchWidth())
+        p.addView(Ui.button(ctx, "Palavras-chave") {
+            hidePanel(); listener.onOpenKeywords()
+        }, Ui.matchWidth())
         p.addView(Ui.button(ctx, "Abrir Lead Scanner") {
             hidePanel(); listener.onOpenApp()
         }, Ui.matchWidth())
@@ -171,7 +175,7 @@ class BubbleOverlay(private val ctx: Context, private val listener: Listener) {
     private fun positionPanel() {
         val screenH = ctx.resources.displayMetrics.heightPixels
         val screenW = ctx.resources.displayMetrics.widthPixels
-        val estimatedH = Ui.dp(ctx, 500)
+        val estimatedH = Ui.dp(ctx, 560)
         panelParams.x = (bubbleParams.x + bubbleSize - panelWidth)
             .coerceIn(Ui.dp(ctx, 8), (screenW - panelWidth - Ui.dp(ctx, 8)).coerceAtLeast(0))
         panelParams.y = if (bubbleParams.y > screenH / 2) {

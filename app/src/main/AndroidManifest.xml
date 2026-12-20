@@ -23,6 +23,11 @@
             android:name=".LeadsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".KeywordsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".LeadScannerService"
             android:exported="true"
