@@ -42,7 +42,25 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private var currentPkg = ""
     private var screenLeads: List<Pair<ParsedComment, IntentClassifier.Result>> = emptyList()
-    private val scanRunnable = Runnable { safe("leitura") { scanScreen() } }
+    private val scanRunnable = Runnable {
+        scanScheduled = false
+        lastScanAt = System.currentTimeMillis()
+        safe("leitura") { scanScreen() }
+    }
+    private var scanScheduled = false
+    private var lastScanAt = 0L
+
+    /**
+     * Agenda uma leitura no máximo a cada ~0,5 s, mesmo com o Instagram mandando eventos sem parar
+     * (vídeo tocando atrás dos comentários). Antes, cada evento novo adiava a leitura e ela nunca acontecia.
+     */
+    private fun requestScan() {
+        if (scanScheduled) return
+        val elapsed = System.currentTimeMillis() - lastScanAt
+        val wait = (500L - elapsed).coerceIn(150L, 500L)
+        scanScheduled = true
+        handler.postDelayed(scanRunnable, wait)
+    }
     private val visibilityRunnable = Runnable { safe("bolha") { updateBubbleVisibility() } }
 
     /** Um erro nunca derruba o serviço: fica registrado e aparece na tela inicial do app. */
@@ -106,8 +124,7 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
                 }
             }
             showBubble()
-            handler.removeCallbacks(scanRunnable)
-            handler.postDelayed(scanRunnable, 600)
+            requestScan()
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             // Não esconde na hora: confere depois se o Instagram/TikTok ainda está na tela
             // (teclado, avisos do sistema e tela dividida não devem sumir com a bolha)
@@ -134,6 +151,7 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
             showBubble()
         } else {
             handler.removeCallbacks(scanRunnable)
+            scanScheduled = false
             bubble.hide()
         }
     }
@@ -143,6 +161,7 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
         handler.removeCallbacks(scanRunnable)
+        scanScheduled = false
         if (::bubble.isInitialized) bubble.hide()
         return super.onUnbind(intent)
     }
