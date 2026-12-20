@@ -11,8 +11,8 @@ android {
         applicationId = "com.yourkeys.leadscanner"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.4"
+        versionCode = 10
+        versionName = "1.5"
     }
 
     // Chave fixa: todas as versões saem com a mesma assinatura,

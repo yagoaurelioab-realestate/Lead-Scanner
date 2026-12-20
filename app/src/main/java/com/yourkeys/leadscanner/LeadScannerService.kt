@@ -310,7 +310,9 @@ class LeadScannerService : AccessibilityService(), BubbleOverlay.Listener {
             .distinctBy { Lead.normalizeUser(it.user) + "|" + it.text.trim().lowercase() }
         // Respostas do autor do post (o concorrente) não são leads.
         // Textos sem nome de usuário (localização, legenda) também não: não dá para contatar.
-        val authors = parsed.filter { it.isAuthor }.map { Lead.normalizeUser(it.user) }.toSet()
+        val owner = nodes.firstOrNull { it.viewId.endsWith("row_feed_photo_profile_name") }?.text?.trim()
+        val authors = (parsed.filter { it.isAuthor }.map { Lead.normalizeUser(it.user) } +
+            listOfNotNull(owner?.let { Lead.normalizeUser(it) })).toSet()
         val comments = parsed.filter { !it.isAuthor && it.user != "?" && Lead.normalizeUser(it.user) !in authors }
 
         // Mesmo comentário curto escrito por 2+ pessoas = palavra-gatilho do post (ex.: "Dubai")

@@ -17,6 +17,18 @@ object CommentParser {
         RegexOption.IGNORE_CASE
     )
     private val countRegex = Regex("^[\\d.,]+\\s?[kKmM]?$")
+    // Datas que o Instagram mostra no lugar de "7w": "November 2", "Nov 2, 2025", "2 de novembro"
+    private val monthNames = "(jan|feb|fev|mar|apr|abr|may|mai|jun|jul|aug|ago|sep|set|oct|out|nov|dec|dez)[a-zç]*\\.?"
+    private val dateRegex = Regex(
+        "^($monthNames\\s+\\d{1,2}(,\\s*\\d{4})?|\\d{1,2}\\s+(de\\s+)?$monthNames(\\s+(de\\s+)?\\d{4})?)$",
+        RegexOption.IGNORE_CASE
+    )
+    // Formato do Instagram: "felipesfxx said Incrível 👏❤️"
+    private val saidRegex = Regex(
+        "^@?([A-Za-z0-9._]{2,30})\\s+(said|disse|dijo|a dit|sagte|ha detto|comentou|commented)\\s*:?\\s+(.+)$",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val goToProfile = Regex("^(go to|view|ver|ir para)\\s+.+('s)?\\s+(profile|story|perfil|stories)$", RegexOption.IGNORE_CASE)
     // Localização do post: "Dubai, UAE", "Meydan, Dubai", "Dubai - United Arab Emirates"
     private val locationRegex = Regex(
         "^[\\p{L} .'-]{2,40}\\s*[,\\-–]\\s*(uae|u\\.a\\.e\\.?|united arab emirates|emirados arabes unidos|emirados árabes unidos|dubai|abu dhabi)$",
@@ -56,6 +68,8 @@ object CommentParser {
         if ((c.startsWith("view ") || c.startsWith("ver ")) && (c.contains("repl") || c.contains("respost"))) return true
         if (c.startsWith("replying to") || c.startsWith("respondendo a")) return true
         if (locationRegex.matches(t.trim())) return true
+        if (dateRegex.matches(t.trim())) return true
+        if (goToProfile.matches(t.trim())) return true
         return false
     }
 
@@ -114,6 +128,12 @@ object CommentParser {
         val out = mutableListOf<ParsedComment>()
         for (raw in descs) {
             val d = raw.trim()
+            val said = saidRegex.matchEntire(d)
+            if (said != null) {
+                val body = said.groupValues[3].replace(leadingMentions, "").trim()
+                if (body.isNotEmpty()) out.add(ParsedComment(said.groupValues[1], body, false))
+                continue
+            }
             val m = descPrefix.find(d) ?: continue
             val user = m.groupValues[1]
             if (!isUsername(user, triggers)) continue
@@ -130,7 +150,38 @@ object CommentParser {
         return out
     }
 
+    /**
+     * Leitura principal do Instagram: cada comentário vem como "usuario said texto".
+     * O autor do post é quem tem a marca "Author" logo depois do nome.
+     */
+    fun parseSaid(nodes: List<TextNode>): List<ParsedComment> {
+        val authors = HashSet<String>()
+        for (i in nodes.indices) {
+            val t = nodes[i].text.trim()
+            if (!usernameRegex.matches(t)) continue
+            for (j in i + 1..minOf(i + 4, nodes.size - 1)) {
+                if (authorMark.matches(nodes[j].text.trim())) {
+                    authors.add(t.removePrefix("@").lowercase())
+                    break
+                }
+            }
+        }
+        val out = mutableListOf<ParsedComment>()
+        for (n in nodes) {
+            val m = saidRegex.matchEntire(n.text.trim()) ?: continue
+            val user = m.groupValues[1]
+            val body = m.groupValues[3].replace('\n', ' ').replace(leadingMentions, "").trim()
+            if (body.isEmpty()) continue
+            out.add(ParsedComment(user, body, user.lowercase() in authors))
+        }
+        return out.distinctBy { it.user + "|" + it.text }
+    }
+
     fun parse(nodes: List<TextNode>, triggers: Set<String> = emptySet()): List<ParsedComment> {
+        // Se a tela usa o formato "usuario said texto", ele é exato: usa só ele
+        val said = parseSaid(nodes)
+        if (said.isNotEmpty()) return said
+
         val out = mutableListOf<ParsedComment>()
         var pendingUser: String? = null
         var pendingAuthor = false
